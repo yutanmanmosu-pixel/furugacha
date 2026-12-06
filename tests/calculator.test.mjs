@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { estimateDeductionLimit, salaryIncomeDeduction, incomeTaxRate } from "../public/assets/js/lib/calculator.js";
 
-test("給与所得控除: 令和7年以降の下限65万円", () => {
-  assert.equal(salaryIncomeDeduction(1_500_000), 650_000);
+test("給与所得控除: 令和8・9年分は収入220万円以下で最低保障額74万円(令和8年度税制改正)", () => {
+  assert.equal(salaryIncomeDeduction(1_500_000), 740_000);
+  assert.equal(salaryIncomeDeduction(2_200_000), 740_000);
+  assert.equal(salaryIncomeDeduction(3_000_000), 3_000_000 * 0.3 + 80_000);
   assert.equal(salaryIncomeDeduction(5_000_000), 5_000_000 * 0.2 + 440_000);
   assert.equal(salaryIncomeDeduction(20_000_000), 1_950_000);
 });

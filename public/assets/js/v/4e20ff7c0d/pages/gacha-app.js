@@ -10,11 +10,14 @@ import { gachaControlState } from "../lib/gacha-ready.js";
 import { muniNote } from "../lib/muni-notes.js";
 import { getProvider, fetchStatus } from "../providers/index.js";
 import { productsEmptyState } from "../lib/municipality-products.js";
+import { readDesignation, excludeNotDesignated, notDesignatedState } from "../lib/designation.js";
 import { toggleFavMunicipality, isFavMunicipality, pushGachaHistory } from "../lib/storage.js";
 import { productCard, loadingEl } from "./product-card.js";
 import { playGachaStart, playRattle, playLand } from "../lib/sound.js";
 import { PRODUCT_FETCH_LIMIT, splitProducts, moreLabel } from "../lib/product-paging.js";
-import { shareResult } from "../lib/share.js";
+import { copyShareLink, shareUrl } from "../lib/share.js";
+import { gachaTweet, xIntentUrl } from "../lib/share-text.js";
+import { bindXShare } from "./x-share.js";
 
 /** @typedef {import("../lib/types.js").Municipality} Municipality */
 /** @typedef {import("../lib/types.js").GachaScope} GachaScope */
@@ -56,7 +59,6 @@ const els = {
   btnChange: /** @type {HTMLButtonElement} */ (must("#btn-change")),
   btnFav: /** @type {HTMLButtonElement} */ (must("#btn-fav-muni")),
   btnShare: /** @type {HTMLButtonElement} */ (must("#btn-share")),
-  shareDone: must("#share-done"),
   rakutenLink: /** @type {HTMLAnchorElement} */ (must("#result-rakuten-link")),
   products: must("#products"),
   productsTitle: must("#products-title-name"),
@@ -67,8 +69,21 @@ const els = {
   productsEmpty: must("#products-empty"),
   productsEmptyTitle: must("#products-empty-title"),
   productsEmptySub: must("#products-empty-sub"),
-  productsEmptyAgain: /** @type {HTMLButtonElement} */ (must("#products-empty-again"))
+  productsEmptyAgain: /** @type {HTMLButtonElement} */ (must("#products-empty-again")),
+  shareRoot: must("#gacha-share"),
+  shareLink: /** @type {HTMLAnchorElement} */ (must("#gacha-share-x")),
+  shareText: /** @type {HTMLTextAreaElement} */ (must("#gacha-share-text")),
+  shareCopy: /** @type {HTMLButtonElement} */ (must("#gacha-share-copy")),
+  shareCopied: must("#gacha-share-copied"),
+  shareNote: must("#gacha-share-note"),
+  shareDetails: /** @type {HTMLDetailsElement} */ (must("#gacha-share-details"))
 };
+
+/** Xで共有ウィジェット(投稿はユーザー本人がXの画面で確定する) */
+const xShare = bindXShare({
+  root: els.shareRoot, link: els.shareLink, textarea: els.shareText,
+  copyBtn: els.shareCopy, copied: els.shareCopied, note: els.shareNote, details: els.shareDetails
+});
 
 const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -122,6 +137,9 @@ let revealTimer = 0;
 let pendingRest = [];
 let confettiTimer = 0;
 let shareTimer = 0;
+/** ふるさと納税の指定を受けていない自治体(抽選対象外)。生成HTMLの埋め込みデータを同期的に読む
+ *  (通信しないので、自治体データの準備状態=dataState の流れは従来のまま) */
+const designation = readDesignation();
 
 // モジュールが評価された時点で【まずイベントを登録し】、そのあとにデータを取りに行く。
 // 逆順(await の後で登録)にすると、取得中の押下がフォームのネイティブ送信になり
@@ -185,9 +203,12 @@ function setupUi() {
   });
   els.btnShare.addEventListener("click", async () => {
     if (!current) return;
-    const r = await shareResult(current);
-    els.shareDone.textContent = r === "copied" ? "リンクをコピーしました" : r === "failed" ? "共有できませんでした" : "";
-    if (r !== "shared") { clearTimeout(shareTimer); shareTimer = setTimeout(() => { els.shareDone.textContent = ""; }, 3000); }
+    const r = await copyShareLink(current, resultScopeState);
+    els.shareCopied.textContent = r === "copied"
+      ? "結果ページのリンクをコピーしました"
+      : "コピーできませんでした。下の投稿文からURLを選択してコピーしてください。";
+    clearTimeout(shareTimer);
+    shareTimer = setTimeout(() => { els.shareCopied.textContent = ""; }, 4000);
   });
 
   // 読み込み失敗時の再試行(ページ全体のリロードは不要)
@@ -201,7 +222,8 @@ async function loadData() {
   setDataState("loading");
   try {
     const { municipalities } = await loadMunicipalities();
-    all = municipalities;
+    // 抽選プール = 公式マスタ − 指定外。抽選ロジック自体(等確率)は変えない
+    all = excludeNotDesignated(municipalities, designation.codes);
     setDataState("ready");
     updateCount();
   } catch (e) {
@@ -218,17 +240,17 @@ async function loadData() {
 
 /** 共有リンク(?code=)からの直接表示。失敗しても通常のガチャは使えるままにする。 */
 async function restoreFromShareLink() {
-  const code = new URLSearchParams(location.search).get("code");
+  const params = new URLSearchParams(location.search);
+  const code = params.get("code");
   if (!(code && /^\d{6}$/.test(code))) return;
   try {
     const m = await findMunicipalityByCode(code);
     if (!m) return;
-    const pref = prefByName(m.prefecture);
-    if (pref) scope = { type: "prefecture", slug: pref.slug };
-    syncScopeUi();
-    updateCount();
+    // 範囲つきの旧URL(?region= / ?prefecture=)はその範囲を尊重する。
+    // 範囲情報が無い旧URLは【推測しない】(当選県を抽選範囲として断定しない)。
+    const hasScope = Boolean(params.get("region") || params.get("prefecture"));
     resultScopeState = scope;
-    await showResult(m, { animate: false, recordHistory: false });
+    await showResult(m, { animate: false, recordHistory: false, scopeKnown: hasScope });
   } catch (e) {
     console.error(e);
   }
@@ -325,6 +347,7 @@ async function runGacha() {
   playGachaStart(); // SE: 開始の「カチッ」(タイミング・演出は不変更、音のみ)
   resultScopeState = scope; // この時点の範囲で確定(以後の表示・履歴・URLはこれを使う)
   refreshControls(); // 連打防止 + 範囲変更ロック(spinning=true を反映)
+  xShare.hide();     // 演出中に前回の結果の共有リンクを押せないようにする
   try {
     els.result.hidden = true;
     els.products.hidden = true;
@@ -383,7 +406,8 @@ async function playRoulette(pool, winner) {
 
 /**
  * @param {Municipality} m
- * @param {{animate:boolean, recordHistory:boolean}} opts
+ * @param {{animate:boolean, recordHistory:boolean, scopeKnown?:boolean}} opts
+ *   scopeKnown=false: 抽選範囲が分からない共有URLから開いた場合。範囲を名乗らない。
  */
 async function showResult(m, opts) {
   current = m;
@@ -399,12 +423,19 @@ async function showResult(m, opts) {
     clearTimeout(revealTimer);
     revealTimer = setTimeout(() => els.result.classList.remove("is-reveal"), 700);
   }
-  els.resultScope.textContent = `${scopeLabel(resultScopeState)}ガチャの結果`;
+  els.resultScope.textContent = opts.scopeKnown === false
+    ? "共有された結果"
+    : `${scopeLabel(resultScopeState)}ガチャの結果`;
   els.resultPref.textContent = m.prefecture;
   els.resultMuni.textContent = m.municipality;
   els.status.textContent = `決定! 今回の運命の自治体は ${m.prefecture}${m.municipality} です`;
-  els.resultNote.textContent = muniNote(m.municipalityCode) ??
-    `${m.prefecture}のまち、${m.municipality}。どんな返礼品と出会えるか、下のピックアップをのぞいてみてください。`;
+  // 指定外の自治体は抽選では出ない。ここへ来るのは共有リンク・お気に入り等の ?code= から開いた場合だけ。
+  // リンク切れにはせず結果は表示し、寄附へ進む導線(楽天CTA・X共有)は出さずに案内する。
+  const excluded = designation.codes.has(m.municipalityCode);
+  els.resultNote.textContent = excluded
+    ? "この自治体は現在、ふるさと納税の対象外です(総務大臣の指定を受けていません)。"
+    : (muniNote(m.municipalityCode) ??
+      `${m.prefecture}のまち、${m.municipality}。どんな返礼品と出会えるか、下のピックアップをのぞいてみてください。`);
   const prefCode = prefByName(m.prefecture)?.code ?? "";
   renderTileMap(els.resultMap, { activeCodes: new Set([prefCode]), prefNames: PREF_NAME_BY_CODE });
   paintFavButton(isFavMunicipality(m));
@@ -414,15 +445,52 @@ async function showResult(m, opts) {
   // 追加の返礼品はサイト内ボタン(#products-more-btn)で取得済みデータを描画する。
   const searchUrl = `https://search.rakuten.co.jp/search/mall/${encodeURIComponent(`ふるさと納税 ${m.municipality}`)}/`;
   els.rakutenLink.href = searchUrl;
+  setRakutenCtaHidden(excluded);
 
   // 履歴・URL(共有可能なディープリンク)
   if (opts.recordHistory) pushGachaHistory({ scopeLabel: scopeLabel(resultScopeState), municipality: m });
   const qs = scopeToQuery(resultScopeState);
   history.replaceState(null, "", `${location.pathname}?${qs ? qs + "&" : ""}code=${m.municipalityCode}`);
 
+  if (excluded) xShare.hide();
+  else updateXShare(m);
+
   if (opts.animate) burstConfetti();
   els.result.scrollIntoView({ behavior: opts.animate ? "smooth" : "auto", block: "start" });
   await loadProducts(m);
+}
+
+/**
+ * 表示中の結果から、共有結果ページURLとXの投稿文を組み立てる。
+ * 範囲は resultScopeState(この結果を生んだ範囲)を使うので、全国抽選なら「全国」のまま共有される。
+ * 共有はおまけの導線なので、ここで失敗してもガチャ本体は止めない。
+ * @param {Municipality} m
+ */
+function updateXShare(m) {
+  try {
+    const url = shareUrl(m, resultScopeState);
+    const text = gachaTweet({
+      scopeLabel: scopeLabel(resultScopeState),
+      prefecture: m.prefecture,
+      municipality: m.municipality,
+      url
+    });
+    xShare.show({ text, intentUrl: xIntentUrl(text), shareUrl: url });
+  } catch (e) {
+    console.error(e);
+    xShare.disable("共有リンクを作れませんでした。もう一度ガチャを回してお試しください。");
+  }
+}
+
+/**
+ * 結果カードの緑CTA(楽天ふるさと納税で見る)の表示切替。
+ * 親の <p class="result-cta"> ごと隠し、余白だけが残らないようにする。
+ * @param {boolean} hidden
+ */
+function setRakutenCtaHidden(hidden) {
+  const wrap = els.rakutenLink.closest(".result-cta");
+  if (wrap instanceof HTMLElement) wrap.hidden = hidden;
+  else els.rakutenLink.hidden = hidden;
 }
 
 /** @param {boolean} on */
@@ -458,6 +526,14 @@ async function loadProducts(m) {
   pendingRest = [];
   els.productsMore.hidden = true;
   els.productsEmpty.hidden = true;
+  if (designation.codes.has(m.municipalityCode)) {
+    // 指定外: 楽天へは問い合わせず案内だけを出す(0件・取得エラーの案内とは文言を分ける)。
+    // seq を進めてあるので、直前の自治体の取得結果が後から届いても上書きされない。
+    showProductsNotice(notDesignatedState(designation.period));
+    renderGenres([]);
+    els.productsGrid.setAttribute("aria-busy", "false");
+    return;
+  }
   try {
     const [{ provider, mode }, status] = await Promise.all([getProvider(), fetchStatus()]);
     // 1回のAPI呼び出しで最大12件取得し、初期6件+「さらに◯件」はクライアント側で出し分ける(再通信なし)。
@@ -497,7 +573,14 @@ async function loadProducts(m) {
  * @param {"empty"|"error"} status
  */
 function showProductsEmpty(status) {
-  const st = productsEmptyState(status);
+  showProductsNotice(productsEmptyState(status));
+}
+
+/**
+ * 返礼品欄に案内(0件・取得エラー・指定外)を出し、商品・PR表示・追加表示を片付ける。
+ * @param {{kind:string, title:string, sub:string}} st
+ */
+function showProductsNotice(st) {
   els.productsEmptyTitle.textContent = st.title;
   els.productsEmptySub.textContent = st.sub;
   els.productsEmpty.dataset.kind = st.kind;

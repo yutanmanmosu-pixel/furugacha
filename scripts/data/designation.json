@@ -1,0 +1,25 @@
+{
+  "meta": {
+    "title": "ふるさと納税の対象として総務大臣の指定を受けていない市区町村(ガチャの抽選対象外)",
+    "periodFrom": "2026-10-01",
+    "periodTo": "2027-09-30",
+    "periodLabel": "2026年10月1日〜2027年9月30日",
+    "source": "総務省「ふるさと納税指定制度に係る総務大臣の指定」(令和8年9月25日)別紙",
+    "sourceUrl": "https://www.soumu.go.jp/main_content/001093260.pdf",
+    "sourcePage": "https://www.soumu.go.jp/main_sosiki/jichi_zeisei/czaisei/czaisei_seido/furusato/topics/20190514.html",
+    "revocationSources": [
+      "https://www.soumu.go.jp/main_content/001016768.pdf",
+      "https://www.soumu.go.jp/main_content/001034046.pdf"
+    ],
+    "checkedAt": "2026-12-06",
+    "note": "別紙で「指定しない」とされた市区町村(理由はいずれも申出書の提出がなかったこと)。都道府県(東京都)は本サービスの掲載対象外のため収録しない。revokedOn は過去の指定取消し告示の施行日。コード・名称は public/assets/data/municipalities.json と一致している必要がある(generate-pages.py が検証する)。毎年9月下旬の総務大臣の指定で見直すこと(手順: docs/MAINTENANCE.md)。"
+  },
+  "notDesignated": [
+    { "municipalityCode": "202070", "prefecture": "長野県", "municipality": "須坂市", "revokedOn": "2025-06-17" },
+    { "municipalityCode": "332089", "prefecture": "岡山県", "municipality": "総社市", "revokedOn": "2025-09-30" },
+    { "municipalityCode": "336815", "prefecture": "岡山県", "municipality": "吉備中央町", "revokedOn": "2025-06-17" },
+    { "municipalityCode": "413461", "prefecture": "佐賀県", "municipality": "みやき町", "revokedOn": "2025-09-30" },
+    { "municipalityCode": "422134", "prefecture": "長崎県", "municipality": "雲仙市", "revokedOn": "2025-09-30" },
+    { "municipalityCode": "434477", "prefecture": "熊本県", "municipality": "山都町", "revokedOn": "2025-09-30" }
+  ]
+}

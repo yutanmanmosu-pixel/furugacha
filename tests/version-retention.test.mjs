@@ -68,6 +68,8 @@ test("世代保持E2E: generate-pages.py を5世代ぶん実行し、最大4世�
   const ws = mkdtempSync(join(tmpdir(), "furugacha-retention-"));
   mkdirSync(join(ws, "public", "assets"), { recursive: true });
   cpSync("scripts", join(ws, "scripts"), { recursive: true });
+  // 生成器は自治体マスタから掲載数・抽選対象数を数える(2026-12〜)
+  cpSync(join("public", "assets", "data"), join(ws, "public", "assets", "data"), { recursive: true });
   cpSync(join("public", "assets", "css"), join(ws, "public", "assets", "css"), { recursive: true });
   cpSync(join("public", "assets", "js"), join(ws, "public", "assets", "js"), {
     recursive: true,
@@ -139,6 +141,7 @@ test("世代保持E2E: 5世代目の生成後も、1〜3世代前のHTMLが参�
   const ws = mkdtempSync(join(tmpdir(), "furugacha-retention-html-"));
   mkdirSync(join(ws, "public", "assets"), { recursive: true });
   cpSync("scripts", join(ws, "scripts"), { recursive: true });
+  cpSync(join("public", "assets", "data"), join(ws, "public", "assets", "data"), { recursive: true });
   cpSync(join("public", "assets", "css"), join(ws, "public", "assets", "css"), { recursive: true });
   cpSync(join("public", "assets", "js"), join(ws, "public", "assets", "js"), {
     recursive: true,

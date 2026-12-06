@@ -10,6 +10,7 @@ import { gachaControlState } from "../lib/gacha-ready.js";
 import { muniNote } from "../lib/muni-notes.js";
 import { getProvider, fetchStatus } from "../providers/index.js";
 import { productsEmptyState } from "../lib/municipality-products.js";
+import { readDesignation, excludeNotDesignated, notDesignatedState } from "../lib/designation.js";
 import { toggleFavMunicipality, isFavMunicipality, pushGachaHistory } from "../lib/storage.js";
 import { productCard, loadingEl } from "./product-card.js";
 import { playGachaStart, playRattle, playLand } from "../lib/sound.js";
@@ -136,6 +137,9 @@ let revealTimer = 0;
 let pendingRest = [];
 let confettiTimer = 0;
 let shareTimer = 0;
+/** ふるさと納税の指定を受けていない自治体(抽選対象外)。生成HTMLの埋め込みデータを同期的に読む
+ *  (通信しないので、自治体データの準備状態=dataState の流れは従来のまま) */
+const designation = readDesignation();
 
 // モジュールが評価された時点で【まずイベントを登録し】、そのあとにデータを取りに行く。
 // 逆順(await の後で登録)にすると、取得中の押下がフォームのネイティブ送信になり
@@ -218,7 +222,8 @@ async function loadData() {
   setDataState("loading");
   try {
     const { municipalities } = await loadMunicipalities();
-    all = municipalities;
+    // 抽選プール = 公式マスタ − 指定外。抽選ロジック自体(等確率)は変えない
+    all = excludeNotDesignated(municipalities, designation.codes);
     setDataState("ready");
     updateCount();
   } catch (e) {
@@ -424,8 +429,13 @@ async function showResult(m, opts) {
   els.resultPref.textContent = m.prefecture;
   els.resultMuni.textContent = m.municipality;
   els.status.textContent = `決定! 今回の運命の自治体は ${m.prefecture}${m.municipality} です`;
-  els.resultNote.textContent = muniNote(m.municipalityCode) ??
-    `${m.prefecture}のまち、${m.municipality}。どんな返礼品と出会えるか、下のピックアップをのぞいてみてください。`;
+  // 指定外の自治体は抽選では出ない。ここへ来るのは共有リンク・お気に入り等の ?code= から開いた場合だけ。
+  // リンク切れにはせず結果は表示し、寄附へ進む導線(楽天CTA・X共有)は出さずに案内する。
+  const excluded = designation.codes.has(m.municipalityCode);
+  els.resultNote.textContent = excluded
+    ? "この自治体は現在、ふるさと納税の対象外です(総務大臣の指定を受けていません)。"
+    : (muniNote(m.municipalityCode) ??
+      `${m.prefecture}のまち、${m.municipality}。どんな返礼品と出会えるか、下のピックアップをのぞいてみてください。`);
   const prefCode = prefByName(m.prefecture)?.code ?? "";
   renderTileMap(els.resultMap, { activeCodes: new Set([prefCode]), prefNames: PREF_NAME_BY_CODE });
   paintFavButton(isFavMunicipality(m));
@@ -435,13 +445,15 @@ async function showResult(m, opts) {
   // 追加の返礼品はサイト内ボタン(#products-more-btn)で取得済みデータを描画する。
   const searchUrl = `https://search.rakuten.co.jp/search/mall/${encodeURIComponent(`ふるさと納税 ${m.municipality}`)}/`;
   els.rakutenLink.href = searchUrl;
+  setRakutenCtaHidden(excluded);
 
   // 履歴・URL(共有可能なディープリンク)
   if (opts.recordHistory) pushGachaHistory({ scopeLabel: scopeLabel(resultScopeState), municipality: m });
   const qs = scopeToQuery(resultScopeState);
   history.replaceState(null, "", `${location.pathname}?${qs ? qs + "&" : ""}code=${m.municipalityCode}`);
 
-  updateXShare(m);
+  if (excluded) xShare.hide();
+  else updateXShare(m);
 
   if (opts.animate) burstConfetti();
   els.result.scrollIntoView({ behavior: opts.animate ? "smooth" : "auto", block: "start" });
@@ -468,6 +480,17 @@ function updateXShare(m) {
     console.error(e);
     xShare.disable("共有リンクを作れませんでした。もう一度ガチャを回してお試しください。");
   }
+}
+
+/**
+ * 結果カードの緑CTA(楽天ふるさと納税で見る)の表示切替。
+ * 親の <p class="result-cta"> ごと隠し、余白だけが残らないようにする。
+ * @param {boolean} hidden
+ */
+function setRakutenCtaHidden(hidden) {
+  const wrap = els.rakutenLink.closest(".result-cta");
+  if (wrap instanceof HTMLElement) wrap.hidden = hidden;
+  else els.rakutenLink.hidden = hidden;
 }
 
 /** @param {boolean} on */
@@ -503,6 +526,14 @@ async function loadProducts(m) {
   pendingRest = [];
   els.productsMore.hidden = true;
   els.productsEmpty.hidden = true;
+  if (designation.codes.has(m.municipalityCode)) {
+    // 指定外: 楽天へは問い合わせず案内だけを出す(0件・取得エラーの案内とは文言を分ける)。
+    // seq を進めてあるので、直前の自治体の取得結果が後から届いても上書きされない。
+    showProductsNotice(notDesignatedState(designation.period));
+    renderGenres([]);
+    els.productsGrid.setAttribute("aria-busy", "false");
+    return;
+  }
   try {
     const [{ provider, mode }, status] = await Promise.all([getProvider(), fetchStatus()]);
     // 1回のAPI呼び出しで最大12件取得し、初期6件+「さらに◯件」はクライアント側で出し分ける(再通信なし)。
@@ -542,7 +573,14 @@ async function loadProducts(m) {
  * @param {"empty"|"error"} status
  */
 function showProductsEmpty(status) {
-  const st = productsEmptyState(status);
+  showProductsNotice(productsEmptyState(status));
+}
+
+/**
+ * 返礼品欄に案内(0件・取得エラー・指定外)を出し、商品・PR表示・追加表示を片付ける。
+ * @param {{kind:string, title:string, sub:string}} st
+ */
+function showProductsNotice(st) {
   els.productsEmptyTitle.textContent = st.title;
   els.productsEmptySub.textContent = st.sub;
   els.productsEmpty.dataset.kind = st.kind;

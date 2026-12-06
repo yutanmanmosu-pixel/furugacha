@@ -1,7 +1,10 @@
 // @ts-check
 // 掲載自治体一覧: 地方フィルタ+名前検索。ここは「眺める」ためのページで、ガチャの抽選には影響しない。
+// ふるさと納税の指定を受けていない自治体も公式マスタどおり一覧には載せ、「対象外」と表示する
+// (ガチャの結果ページへはリンクしない)。
 import { loadMunicipalities } from "../lib/data.js";
 import { REGIONS } from "../lib/regions.js";
+import { readDesignation } from "../lib/designation.js";
 
 /** @param {string} sel @returns {HTMLElement} */
 function must(sel) {
@@ -17,6 +20,8 @@ const listEl = must("#muni-list");
 
 /** @type {import("../lib/types.js").Municipality[]} */
 let all = [];
+/** ふるさと納税の指定外(ガチャの抽選対象外)。生成HTMLの埋め込みデータを読む */
+const designation = readDesignation();
 
 for (const r of REGIONS) {
   const o = document.createElement("option");
@@ -63,10 +68,21 @@ function render() {
     const ul = document.createElement("ul");
     for (const m of list) {
       const li = document.createElement("li");
-      const a = document.createElement("a");
-      a.href = `/gacha/?code=${encodeURIComponent(m.municipalityCode)}`;
-      a.textContent = m.municipality;
-      li.append(a);
+      if (designation.codes.has(m.municipalityCode)) {
+        // 指定外: ガチャの結果ページへはリンクせず、対象外であることを添えて表示する
+        const off = document.createElement("span");
+        off.className = "muni-off";
+        const note = document.createElement("span");
+        note.className = "muni-off__note";
+        note.textContent = "(現在ふるさと納税の対象外)";
+        off.append(m.municipality, note);
+        li.append(off);
+      } else {
+        const a = document.createElement("a");
+        a.href = `/gacha/?code=${encodeURIComponent(m.municipalityCode)}`;
+        a.textContent = m.municipality;
+        li.append(a);
+      }
       ul.append(li);
     }
     sec.append(h, ul);

@@ -15,6 +15,7 @@ import { parseGachaShare, stampToDate, SHARE_TTL_DAYS } from "../lib/share-state
 import { getProvider, fetchStatus } from "../providers/index.js";
 import { productCard, loadingEl } from "./product-card.js";
 import { PRODUCT_FETCH_LIMIT } from "../lib/product-paging.js";
+import { readDesignation, notDesignatedState } from "../lib/designation.js";
 
 /** @param {string} sel @returns {HTMLElement} */
 function must(sel) {
@@ -45,6 +46,8 @@ const els = {
 };
 
 const PREF_NAME_BY_CODE = Object.fromEntries(PREFECTURES.map((p) => [p.code, p.name]));
+/** ふるさと納税の指定外(ガチャの抽選対象外)。生成HTMLの埋め込みデータを読む */
+const designation = readDesignation();
 
 /** @param {string} title @param {string} msg */
 function showError(title, msg) {
@@ -101,6 +104,17 @@ async function main() {
 
   els.loading.hidden = true;
   els.main.hidden = false;
+
+  if (designation.codes.has(m.municipalityCode)) {
+    // 指定外の自治体の共有結果(除外対応より前のガチャで出たもの等): 結果は表示するが、
+    // 寄附へ進む導線(楽天)と返礼品は出さず、対象外である旨を伝える
+    const st = notDesignatedState(designation.period);
+    els.note.textContent = `${st.title}${st.sub}`;
+    const cta = els.rakuten.closest(".result-cta");
+    if (cta instanceof HTMLElement) cta.hidden = true;
+    else els.rakuten.hidden = true;
+    return;
+  }
 
   await loadCurrentProducts(m);
 }

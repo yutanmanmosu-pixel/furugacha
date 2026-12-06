@@ -642,6 +642,12 @@ details.calc-detail summary { cursor: pointer; font-weight: 800; color: var(--gr
   border-radius: 999px; padding: .3em 1em; font-size: .88rem; text-decoration: none; font-weight: 700;
 }
 .muni-group a:hover { border-color: var(--green); }
+/* ふるさと納税の指定外(ガチャの抽選対象外)はリンクにせず、控えめに表示する */
+.muni-off {
+  display: inline-block; border: 1.5px dashed var(--line); border-radius: 999px;
+  padding: .3em 1em; font-size: .88rem; color: var(--ink-soft);
+}
+.muni-off__note { font-size: .78rem; margin-left: .2em; }
 
 /* ---------- reassure band + footer ---------- */
 .reassure { background: var(--green-band); }

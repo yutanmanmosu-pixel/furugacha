@@ -24,7 +24,94 @@ TAGLINE = "知らない地域に、うれしい出会いを。"
 TAGLINE_HTML = '<span class="nobr">知らない地域に、</span><span class="nobr">うれしい出会いを。</span>'
 OPERATOR_NAME = "ふるガチャ運営事務局"
 CONTACT_EMAIL = "contact@furugacha.jp"
-LASTMOD = "2026-08-18"
+LASTMOD = "2026-08-18"    # 既定の最終更新日(sitemap の lastmod / 記事の dateModified)
+PUBLISHED = "2026-08-18"  # 記事の初出日(datePublished)。内容を更新しても変えない
+# 内容を更新したページだけ個別の更新日を持たせる(全ページの日付を一律に上げない)。キーはページの path。
+PAGE_LASTMOD = {
+    "": "2026-12-06",
+    "gacha": "2026-12-06",
+    "calculator": "2026-12-06",
+    "municipalities": "2026-12-06",
+    "faq": "2026-12-06",
+    "guide": "2026-12-06",
+    "guide/furusato-random": "2026-12-06",
+    "guide/deduction-limit": "2026-12-06",
+}
+
+
+def lastmod_for(page) -> str:
+    return PAGE_LASTMOD.get(page["path"], LASTMOD)
+
+
+# ====== 掲載数・抽選対象数(データから自動算出 / 2026-12 追加) ======
+# 件数を文章へ手書きすると、マスタや指定状況が変わったときに古い数字が残る
+# (実際に「全国1,741自治体から抽選」と書いたまま、ふるさと納税の指定を受けていない
+#  自治体も抽選に出ていた)。生成時にデータから数え、データの食い違いは生成エラーにする。
+#   掲載数   = 自治体マスタ(総務省コード一覧) public/assets/data/municipalities.json
+#   抽選対象 = 掲載数 − 指定外(総務省「ふるさと納税指定制度に係る総務大臣の指定」)
+#              scripts/data/designation.json(毎年9月下旬に見直し: docs/MAINTENANCE.md)
+MUNI_DATA = PUBLIC / "assets" / "data" / "municipalities.json"
+DESIGNATION_DATA = ROOT / "scripts" / "data" / "designation.json"
+DESIGNATION_ELEMENT_ID = "designation-data"   # lib/designation.js の DESIGNATION_ELEMENT_ID と一致させる
+
+
+def load_designation() -> dict:
+    master = json.loads(MUNI_DATA.read_text(encoding="utf-8"))["municipalities"]
+    by_code = {m["municipalityCode"]: m for m in master}
+    data = json.loads(DESIGNATION_DATA.read_text(encoding="utf-8"))
+    meta = data["meta"]
+    codes: list[str] = []
+    names: list[str] = []
+    for e in data["notDesignated"]:
+        code = e["municipalityCode"]
+        m = by_code.get(code)
+        if m is None or m["prefecture"] != e["prefecture"] or m["municipality"] != e["municipality"]:
+            raise SystemExit(f"designation.json: 自治体マスタと一致しません: {code} {e['prefecture']}{e['municipality']}")
+        if code in codes:
+            raise SystemExit(f"designation.json: コードが重複しています: {code}")
+        codes.append(code)
+        names.append(f"{e['prefecture']}{e['municipality']}")
+    return {
+        "total": len(master),
+        "pool": len(master) - len(codes),
+        "codes": codes,
+        "names": names,
+        "period": meta["periodLabel"],
+        "source_page": meta["sourcePage"],
+    }
+
+
+DESIGNATION = load_designation()
+MUNI_TOTAL_STR = f"{DESIGNATION['total']:,}"   # 例: 1,741(掲載数)
+GACHA_POOL_STR = f"{DESIGNATION['pool']:,}"    # 例: 1,735(抽選対象数)
+
+
+def designation_snippets() -> dict[str, str]:
+    """本文断片の {{...}} へ差し込む、件数・指定状況まわりの文言(0団体の年にも不自然にならないよう組む)。"""
+    d = DESIGNATION
+    count = len(d["codes"])
+    source = (f'<a href="{d["source_page"]}" target="_blank" rel="noopener noreferrer">'
+              f'総務省の公表資料</a>')
+    if count:
+        faq = (f"{d['period']}の指定では、{'・'.join(d['names'])}の{count}団体が指定を受けていないため、"
+               f"ふるガチャではこの期間、抽選対象から外しています({source})。")
+        list_note = (f'<p class="note">※ふるさと納税の対象として総務大臣の指定を受けていない{count}団体'
+                     f'({d["period"]}の指定)は「現在ふるさと納税の対象外」と表示し、ガチャの抽選対象から外しています'
+                     f'(<a href="/faq/">よくある質問</a>)。</p>')
+    else:
+        faq = f"{d['period']}の指定では、ふるガチャに掲載している市区町村はすべて指定を受けています({source})。"
+        list_note = ""
+    # ページのJSが同期的に読む埋め込みデータ(<script type="application/json"> は実行されないのでCSPの対象外)。
+    # "</" をエスケープして、データ側の文字列でscript要素が閉じられないようにする。
+    payload = json.dumps({"period": d["period"], "codes": d["codes"]}, ensure_ascii=False).replace("</", "<\\/")
+    return {
+        "{{MUNI_TOTAL}}": MUNI_TOTAL_STR,
+        "{{GACHA_POOL}}": GACHA_POOL_STR,
+        "{{NOT_DESIGNATED_COUNT}}": str(count),
+        "{{DESIGNATION_FAQ}}": faq,
+        "{{DESIGNATION_LIST_NOTE}}": list_note,
+        "{{DESIGNATION_DATA}}": f'<script type="application/json" id="{DESIGNATION_ELEMENT_ID}">{payload}</script>',
+    }
 
 # ====== キャッシュバスター(2026-08-18 導入 / 2026-09-08 恒久改訂) ======
 # 【2026-09-08 改訂の背景 — 本番で両ガチャが同時停止した事故】
@@ -209,7 +296,7 @@ BUDGET_OG_IMAGE = "/assets/img/og-budget-v2.png"  # /budget-gacha/ 専用(予算
 OG_IMAGE_W, OG_IMAGE_H = 1200, 630
 
 DEFAULT_DESC = (
-    "ふるさと納税の寄附先が決められないなら、全国1,741自治体からランダムに1つ選ぶ「自治体ガチャ」。"
+    f"ふるさと納税の寄附先が決められないなら、全国{GACHA_POOL_STR}自治体からランダムに1つ選ぶ「自治体ガチャ」。"
     "範囲(全国・地方・都道府県)を選んで回すだけ。控除上限シミュレーターや予算おまかせガチャも無料・ログイン不要。"
 )
 
@@ -219,8 +306,8 @@ DEFAULT_DESC = (
 PAGES: list[dict] = [
     dict(path="", frag="home.html", title=f"{SITE_NAME}|ふるさと納税する自治体を、ガチャで決める",
          desc=DEFAULT_DESC, scripts=["/assets/js/pages/gacha-app.js"], ptype="home"),
-    dict(path="gacha", frag="gacha.html", title="ふるさと納税 自治体ガチャ|全国1,741自治体からランダム抽選",
-         desc="全国1,741自治体から、ふるさと納税の寄附先をランダムに1つ抽選。全国・地方・都道府県の範囲を選ぶだけで、無料で何度でも回せます。結果からそのまま返礼品もチェック。",
+    dict(path="gacha", frag="gacha.html", title=f"ふるさと納税 自治体ガチャ|全国{GACHA_POOL_STR}自治体からランダム抽選",
+         desc=f"全国{GACHA_POOL_STR}自治体から、ふるさと納税の寄附先をランダムに1つ抽選。全国・地方・都道府県の範囲を選ぶだけで、無料で何度でも回せます。結果からそのまま返礼品もチェック。",
          scripts=["/assets/js/pages/gacha-app.js"], ptype="page"),
     dict(path="search", frag="search.html", title="返礼品をキーワードから探す",
          desc="欲しい返礼品が決まっている方向けの検索ページ。「鶏肉」「サーモン」「お米」などのキーワードで、楽天ふるさと納税の返礼品から候補を表示します。ガチャとあわせてどうぞ。",
@@ -279,8 +366,8 @@ PAGES: list[dict] = [
 ]
 
 ARTICLES = [
-    ("furusato-random", "ふるさと納税をランダムで選ぶ|全国1,741自治体からガチャで決定",
-     "寄附先が多すぎて決められないなら、ランダムという選び方。全国1,741自治体を対象に、全国・地方・都道府県から範囲を指定してガチャで1つ抽選できます。無料・ログイン不要で何度でも。"),
+    ("furusato-random", f"ふるさと納税をランダムで選ぶ|全国{GACHA_POOL_STR}自治体からガチャで決定",
+     f"寄附先が多すぎて決められないなら、ランダムという選び方。全国{GACHA_POOL_STR}自治体を対象に、全国・地方・都道府県から範囲を指定してガチャで1つ抽選できます。無料・ログイン不要で何度でも。"),
     ("what-is-furusato", "ふるさと納税とは?仕組みを3分でやさしく解説",
      "寄附・控除・返礼品の関係と自己負担2,000円の意味、2025年10月のポイント付与禁止まで。初めての人向けに仕組みだけを最短で解説します。"),
     ("deduction-limit", "控除上限額とは?自分の上限を知らずに始めてはいけない理由",
@@ -432,7 +519,7 @@ def jsonld_for(page) -> str:
             "@context": "https://schema.org", "@type": "Article",
             "headline": page["title"],
             "description": page["desc"],
-            "datePublished": LASTMOD, "dateModified": LASTMOD,
+            "datePublished": PUBLISHED, "dateModified": lastmod_for(page),
             "inLanguage": "ja",
             "mainEntityOfPage": canonical(page["path"]),
             "author": {"@type": "Organization", "name": f"{SITE_NAME}編集部"},
@@ -459,6 +546,11 @@ def render(page) -> str:
             .replace("{{OPERATOR_NAME}}", OPERATOR_NAME)
             .replace("{{CONTACT_EMAIL}}", CONTACT_EMAIL)
             .replace("{{SITE_ORIGIN}}", SITE_ORIGIN))
+    for key, value in designation_snippets().items():
+        body = body.replace(key, value)
+    leftover = re.search(r"\{\{[^}]*\}\}", body)
+    if leftover:   # 置換漏れ(綴り違いなど)をそのまま公開しない
+        raise SystemExit(f"{page['frag']}: 未置換のプレースホルダがあります: {leftover.group(0)}")
     crumb_html, crumb_ld = breadcrumb(page)
     robots = '<meta name="robots" content="noindex">' if page.get("noindex") else ""
     scripts = "".join(f'<script type="module" src="{js_asset(s)}"></script>' for s in ["/assets/js/main.js", *page["scripts"]])
@@ -524,7 +616,7 @@ def main() -> None:
         if page.get("noindex") or page["path"] == "404.html":
             continue
         pr = "1.0" if page["path"] == "" else ("0.8" if page["ptype"] in ("page", "faq") else "0.6")
-        urls.append(f"  <url><loc>{canonical(page['path'])}</loc><lastmod>{LASTMOD}</lastmod><priority>{pr}</priority></url>")
+        urls.append(f"  <url><loc>{canonical(page['path'])}</loc><lastmod>{lastmod_for(page)}</lastmod><priority>{pr}</priority></url>")
     sitemap = ('<?xml version="1.0" encoding="UTF-8"?>\n'
                '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
                + "\n".join(urls) + "\n</urlset>\n")

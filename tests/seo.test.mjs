@@ -69,7 +69,11 @@ test("SEO: 新規ページ /guide/furusato-random/ が生成され、title・H1�
   const f = "public/guide/furusato-random/index.html";
   assert.ok(existsSync(f), "新規ページが生成されていない");
   const html = readFileSync(f, "utf8");
-  assert.match(html, /<title>ふるさと納税をランダムで選ぶ\|全国1,741自治体からガチャで決定[^<]*<\/title>/);
+  // 件数は抽選対象数(自治体マスタ − ふるさと納税の指定外)。generate-pages.py がデータから数える(2026-12〜)
+  const masterCount = JSON.parse(readFileSync("public/assets/data/municipalities.json", "utf8")).municipalities.length;
+  const excluded = JSON.parse(readFileSync("scripts/data/designation.json", "utf8")).notDesignated.length;
+  const pool = (masterCount - excluded).toLocaleString("en-US");
+  assert.match(html, new RegExp(`<title>ふるさと納税をランダムで選ぶ\\|全国${pool}自治体からガチャで決定[^<]*</title>`));
   assert.ok(!/ふるガチャ.*ふるガチャ/.test(html.match(/<title>([^<]*)<\/title>/)?.[1] ?? ""), "titleにサイト名が二重");
   assert.match(html, /<h1>ふるさと納税の自治体をランダムで選ぶ方法<\/h1>/);
   assert.match(html, /"@type": ?"Article"/, "Article構造化データがない");
